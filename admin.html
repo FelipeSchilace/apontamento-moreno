@@ -114,6 +114,18 @@
   }
   .btn-mini.remover{border-color:var(--border);color:var(--text-dim);}
 
+  /* ---------- INSPEÇÕES: contadores ---------- */
+  .cont-insp{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px;}
+  .cont-insp .c{
+    background:var(--bg-panel);border:1px solid var(--border);border-radius:10px;padding:10px 18px;
+    font-family:var(--font-mono);font-size:11px;letter-spacing:1px;color:var(--text-dim);text-transform:uppercase;min-width:130px;
+  }
+  .cont-insp .c b{display:block;font-size:22px;color:var(--text);margin-top:2px;letter-spacing:0;}
+  .cont-insp .c.ok b{color:var(--green);}
+  .cont-insp .c.erro b{color:#ff8a80;}
+  .cont-insp .c.atencao b{color:var(--amber);}
+  .motivo-insp{white-space:normal !important;max-width:380px;min-width:220px;color:#ff8a80;line-height:1.4;}
+
   /* ---------- GRUPOS POR TIPO ---------- */
   .grupo-tipo{margin-bottom:32px;}
   .grupo-titulo{
@@ -354,6 +366,7 @@
         <button class="tab-btn" id="tab-previsto" onclick="mudarAba('previsto')" style="display:none;">PREVISTO × REAL</button>
         <button class="tab-btn" id="tab-conferencia" onclick="mudarAba('conferencia')" style="display:none;">CONFERÊNCIA</button>
         <button class="tab-btn" id="tab-rncs" onclick="mudarAba('rncs')" style="display:none;">RNCs</button>
+        <button class="tab-btn" id="tab-inspecoes" onclick="mudarAba('inspecoes')" style="display:none;">INSPEÇÕES</button>
       </div>
 
       <div class="conteudo">
@@ -516,6 +529,27 @@
           </div>
           <p id="rnc-ajuda" style="font-family:var(--font-mono);font-size:11px;color:var(--text-dim);margin-bottom:14px;line-height:1.6;"></p>
           <div id="lista-rncs"></div>
+        </div>
+
+        <!-- ABA INSPEÇÕES (qualidade) -->
+        <div id="aba-inspecoes" style="display:none;">
+          <div class="filtros">
+            <input type="date" id="i-de" title="De">
+            <input type="date" id="i-ate" title="Até">
+            <input type="text" id="i-inspetor" placeholder="Inspetor ou crachá">
+            <input type="text" id="i-ordem" placeholder="Ordem">
+            <select id="i-resultado">
+              <option value="">Todos os resultados</option>
+              <option value="APROVADA">Aprovadas</option>
+              <option value="REPROVADA">Reprovadas</option>
+              <option value="ATIVA">Em andamento</option>
+            </select>
+            <button class="btn-atualizar" style="margin-left:0;" onclick="carregarInspecoes()">BUSCAR</button>
+            <button class="btn-atualizar" onclick="baixarInspecoesExcel()">⬇ EXCEL</button>
+            <span class="contagem" id="contagem-inspecoes"></span>
+          </div>
+          <div class="cont-insp" id="cont-insp"></div>
+          <div style="overflow-x:auto;"><table class="tab-dados" id="tabela-inspecoes"></table></div>
         </div>
 
       </div>
@@ -811,7 +845,7 @@ let pendentesAprovacao = [];
 function loading(mostrar){
   document.getElementById('loading').classList.toggle('active', mostrar);
 }
-// Em toda chamada POST vai junto o token da sessão (exigido nas ações de RNC e fechamento).
+// Em toda chamada POST vai junto o token da sessão (exigido nas ações de RNC, fechamento e inspeções).
 async function chamarAPI(params, method, body){
   const url = APPS_SCRIPT_URL + (params ? '?' + params : '');
   if(method === 'POST' && admin && admin.token) body = Object.assign({ token: admin.token }, body);
@@ -855,7 +889,7 @@ function formatarDuracao(min){
 function aplicarPerfil(){
   const p = admin ? admin.perfil : 'basico';
   const gestao = p === 'gestao' ? 'inline-block' : 'none';
-  ['aprovacoes','consolidado','historico','previsto','conferencia','rncs'].forEach(n => {
+  ['aprovacoes','consolidado','historico','previsto','conferencia','rncs','inspecoes'].forEach(n => {
     document.getElementById('tab-' + n).style.display = gestao;
   });
   const basicas = p === 'engenharia' ? 'none' : 'inline-block';
@@ -910,7 +944,7 @@ function sair(){
   document.getElementById('f-senha').value = '';
   document.getElementById('login-erro').textContent = '';
   document.getElementById('header-admin').style.display = 'none';
-  aplicarPerfil();               // sem sessão: esconde as abas de gestão/RNC e mostra as básicas
+  aplicarPerfil();               // sem sessão: esconde as abas de gestão/RNC/inspeção e mostra as básicas
   mudarAba('operacoes');
   document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
   document.getElementById('tela-login').classList.add('active');
@@ -922,7 +956,7 @@ function primeiroDiaDoMes(){
   return hoje.getFullYear() + '-' + String(hoje.getMonth()+1).padStart(2,'0') + '-01';
 }
 function mudarAba(nome){
-  ['operacoes','operadores','mapa','aprovacoes','consolidado','historico','previsto','conferencia','rncs'].forEach(n => {
+  ['operacoes','operadores','mapa','aprovacoes','consolidado','historico','previsto','conferencia','rncs','inspecoes'].forEach(n => {
     document.getElementById('tab-' + n).classList.toggle('active', nome === n);
     document.getElementById('aba-' + n).style.display = nome === n ? 'block' : 'none';
   });
@@ -944,6 +978,10 @@ function mudarAba(nome){
     document.getElementById('c-de').value = primeiroDiaDoMes();
   }
   if(nome==='rncs') carregarRncs();
+  if(nome==='inspecoes'){
+    if(!document.getElementById('i-de').value) document.getElementById('i-de').value = primeiroDiaDoMes();
+    carregarInspecoes();
+  }
 }
 
 // ---------- carregar dados ----------
@@ -1465,7 +1503,9 @@ async function carregarDecididos(){
   }
   loading(false);
 }
-// ---------- helpers de tabela / formatação ----------
+
+// ===== FIM DA PARTE 3 — a PARTE 4 continua exatamente daqui (cole logo abaixo, ainda dentro do <script>) =====
+  // ---------- helpers de tabela / formatação ----------
 function fmtData(v){ if(!v) return '—'; const d=new Date(v); return isNaN(d.getTime()) ? String(v) : d.toLocaleDateString('pt-BR'); }
 function fmtDataHora(v){ if(!v) return '—'; const d=new Date(v); return isNaN(d.getTime()) ? String(v) : d.toLocaleString('pt-BR'); }
 function fmtValor(v){ return (v==null || isNaN(Number(v))) ? '—' : 'R$ ' + Number(v).toFixed(2).replace('.',','); }
@@ -2184,7 +2224,60 @@ function baixarRncExcel(i){
   }));
   baixarExcelGenerico(linhas, 'RNC_' + r.numero, 'rnc_' + r.numero);
 }
+
+// ---------- INSPEÇÕES (qualidade) ----------
+let inspRegistros = [];
+function linhasInspecoes(){
+  return inspRegistros.map(x => ({
+    'Data': fmtData(x.data), 'Inspetor': x.inspetor, 'Ordem': x.ordem, 'OP': x.op,
+    'Início': formatarHora(x.horaInicio), 'Fim': x.resultado ? formatarHora(x.horaFim) : '—',
+    'Duração': x.resultado ? formatarDuracao(x.duracaoMin) : '—',
+    'Resultado': x.resultado || 'EM ANDAMENTO', 'Motivo da reprovação': x.motivo || ''
+  }));
+}
+async function carregarInspecoes(){
+  const g = id => document.getElementById(id).value.trim();
+  loading(true);
+  try{
+    const r = await chamarAPI(null, 'POST', {
+      action:'listarInspecoes', dataDe: g('i-de'), dataAte: g('i-ate'),
+      inspetor: g('i-inspetor'), ordem: g('i-ordem'), resultado: g('i-resultado')
+    });
+    if(!r.ok) throw new Error(r.erro);
+    inspRegistros = r.registros || [];
+    const c = r.contagem || {};
+    document.getElementById('cont-insp').innerHTML =
+      '<div class="c">Total<b>' + (c.total || 0) + '</b></div>' +
+      '<div class="c ok">Aprovadas<b>' + (c.aprovadas || 0) + '</b></div>' +
+      '<div class="c erro">Reprovadas<b>' + (c.reprovadas || 0) + '</b></div>' +
+      '<div class="c atencao">Em andamento<b>' + (c.ativas || 0) + '</b></div>';
+    document.getElementById('contagem-inspecoes').textContent =
+      inspRegistros.length + ' registro(s)' + (r.truncado ? ' — mostrando os 1000 mais recentes' : '');
+    renderInspecoes();
+  }catch(err){
+    alert('Erro ao buscar as inspeções: ' + (err.message || 'tente novamente'));
+  }
+  loading(false);
+}
+function renderInspecoes(){
+  const t = document.getElementById('tabela-inspecoes');
+  const linhas = linhasInspecoes();
+  if(!linhas.length){
+    t.innerHTML = '<tbody><tr><td style="color:var(--text-dim);">NENHUMA INSPEÇÃO ENCONTRADA</td></tr></tbody>';
+    return;
+  }
+  const cols = Object.keys(linhas[0]);
+  t.innerHTML = '<thead><tr>' + cols.map(c => '<th>' + escaparHtml(c) + '</th>').join('') + '</tr></thead><tbody>' +
+    linhas.map(l => '<tr>' + cols.map(c => {
+      if(c === 'Resultado'){
+        const cls = l[c] === 'APROVADA' ? 'st-ok' : (l[c] === 'REPROVADA' ? 'st-div' : 'st-falta');
+        return '<td class="' + cls + '">' + escaparHtml(l[c]) + '</td>';
+      }
+      if(c === 'Motivo da reprovação') return '<td class="motivo-insp">' + escaparHtml(l[c]) + '</td>';
+      return '<td>' + escaparHtml(l[c]) + '</td>';
+    }).join('') + '</tr>').join('') + '</tbody>';
+}
+function baixarInspecoesExcel(){ baixarExcelGenerico(linhasInspecoes(), 'INSPECOES', 'inspecoes_qualidade'); }
 </script>
 </body>
 </html>
-// ===== FIM DA PARTE 3 — a PARTE 4 continua exatamente daqui (cole logo abaixo, ainda dentro do <script>) =====
