@@ -886,17 +886,19 @@ function formatarDuracao(min){
 
 // ---------- login / perfis ----------
 // gestao = Setor Usinagem/Solda/Todos (todas as abas) · engenharia = só a aba RNCs · basico = sem setor
+const TODAS_ABAS = ['operacoes','operadores','mapa','aprovacoes','consolidado','historico','previsto','conferencia','rncs','inspecoes'];
+// telas visíveis: as marcadas com X na aba Admins; sem nenhum X, vale o padrão do perfil
+function abasDoAdmin(){
+  if(!admin) return ['operacoes','operadores','mapa'];
+  if(admin.perfil === 'engenharia') return ['rncs'];
+  if(Array.isArray(admin.abas) && admin.abas.length) return TODAS_ABAS.filter(n => admin.abas.indexOf(n) !== -1);
+  return admin.perfil === 'gestao' ? TODAS_ABAS.slice() : ['operacoes','operadores','mapa'];
+}
 function aplicarPerfil(){
-  const p = admin ? admin.perfil : 'basico';
-  const gestao = p === 'gestao' ? 'inline-block' : 'none';
-  ['aprovacoes','consolidado','historico','previsto','conferencia','rncs','inspecoes'].forEach(n => {
-    document.getElementById('tab-' + n).style.display = gestao;
+  const visiveis = abasDoAdmin();
+  TODAS_ABAS.forEach(n => {
+    document.getElementById('tab-' + n).style.display = visiveis.indexOf(n) !== -1 ? 'inline-block' : 'none';
   });
-  const basicas = p === 'engenharia' ? 'none' : 'inline-block';
-  ['operacoes','operadores','mapa'].forEach(n => {
-    document.getElementById('tab-' + n).style.display = basicas;
-  });
-  if(p === 'engenharia') document.getElementById('tab-rncs').style.display = 'inline-block';
 }
 async function entrarAdmin(){
   const erroEl = document.getElementById('login-erro');
@@ -912,6 +914,7 @@ async function entrarAdmin(){
     admin = {
       usuario, nome: r.nome, setor,
       perfil: r.perfil || (setor ? 'gestao' : 'basico'),
+      abas: Array.isArray(r.abas) ? r.abas : [],
       token: r.token || ''
     };
     document.getElementById('header-nome-admin').textContent = r.nome;
@@ -928,6 +931,8 @@ async function entrarAdmin(){
       renderizarOperacoes();
       timerInterval = setInterval(atualizarCronometros, 1000);
       syncAdminInterval = setInterval(sincronizarAtivosSilencioso, 30000);
+      const primeira = abasDoAdmin()[0];
+      if(primeira && primeira !== 'operacoes') mudarAba(primeira);
     }
   }catch(err){
     erroEl.textContent = 'Erro de conexão. Tente novamente.';
